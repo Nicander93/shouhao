@@ -1,6 +1,7 @@
 services:
   shouhao:
     container_name: shouhao
+    image: ${SHOUHAO_IMAGE:-shouhao-shouhao}
     ports: !override []
 networks:
   default:

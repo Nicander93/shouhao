@@ -17,6 +17,21 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Build production image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -o pipefail
+          docker build --tag "shouhao:$GITHUB_SHA" .
+          docker image save "shouhao:$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/shouhao-image.tar.gz"
+      - name: Upload production image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouhao-image
+          path: ${{ runner.temp }}/shouhao-image.tar.gz
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -27,7 +42,21 @@ jobs:
     needs: checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, shouhao]
+    concurrency:
+      group: shouhao-production
+      cancel-in-progress: false
     steps:
-      # 部署目录固定在服务器的 /opt/shouhao，runner 注册时要加上标签 shouhao。
-      - name: Pull and rebuild
-        run: bash /opt/shouhao/deploy.sh
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shouhao-image
+          path: ${{ runner.temp }}/shouhao-deploy-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Load and deploy production image
+        env:
+          SHOUHAO_DEPLOY_DIR: /opt/shouhao
+        run: |
+          image_archive="$RUNNER_TEMP/shouhao-deploy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/shouhao-image.tar.gz"
+          trap 'rm -f -- "$image_archive"' EXIT
+          docker image load --input "$image_archive"
+          export SHOUHAO_IMAGE="shouhao:$GITHUB_SHA"
+          bash deploy.sh "$GITHUB_SHA"
