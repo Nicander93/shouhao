@@ -46,7 +46,6 @@ jobs:
       group: shouhao-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: shouhao-image
@@ -55,8 +54,14 @@ jobs:
         env:
           SHOUHAO_DEPLOY_DIR: /opt/shouhao
         run: |
+          set -euo pipefail
           image_archive="$RUNNER_TEMP/shouhao-deploy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/shouhao-image.tar.gz"
           trap 'rm -f -- "$image_archive"' EXIT
+          git -C "$SHOUHAO_DEPLOY_DIR" fetch origin main
+          if [[ "$(git -C "$SHOUHAO_DEPLOY_DIR" rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+            printf '%s\n' 'A newer revision is on main. Skipping this deployment.'
+            exit 0
+          fi
           docker image load --input "$image_archive"
           export SHOUHAO_IMAGE="shouhao:$GITHUB_SHA"
-          bash deploy.sh "$GITHUB_SHA"
+          git -C "$SHOUHAO_DEPLOY_DIR" show "$GITHUB_SHA:deploy.sh" | bash -s -- "$GITHUB_SHA"
