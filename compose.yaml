@@ -1,6 +1,9 @@
 services:
   shouhao:
-    build: .
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${SHOUHAO_NODE_IMAGE:-node:24-bookworm-slim}
     ports:
       - '3000:3000'
     environment:
