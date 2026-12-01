@@ -1,4 +1,4 @@
-import { FileText, Film, Globe2, Headphones, Image, NotebookPen } from 'lucide-react';
+import { FileText, Film, Globe2, Headphones, Image, MapPin, NotebookPen } from 'lucide-react';
 import type { ContentType } from '../../shared/types';
 export function ContentIcon({ type, size = 16 }: { type: ContentType; size?: number }) {
   const icons = {
@@ -8,6 +8,7 @@ export function ContentIcon({ type, size = 16 }: { type: ContentType; size?: num
     audio: Headphones,
     note: NotebookPen,
     image: Image,
+    place: MapPin,
   };
   const Icon = icons[type];
   return <Icon size={size} strokeWidth={1.7} aria-hidden="true" />;

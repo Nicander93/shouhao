@@ -75,7 +75,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function structuredContent($: ReturnType<typeof load>) {
+function structuredContent($: ReturnType<typeof load>, isPlace: boolean) {
   const nodes: Record<string, unknown>[] = [];
   function collect(value: unknown, depth = 0) {
     if (depth > 8) return;
@@ -98,6 +98,12 @@ function structuredContent($: ReturnType<typeof load>) {
       .filter((value) => typeof value === 'string')
       .join(' ');
   const content =
+    (isPlace &&
+      nodes.find((node) =>
+        /Place|LocalBusiness|Restaurant|FoodEstablishment|TouristAttraction|LodgingBusiness|Hotel|Store|CafeOrCoffeeShop/i.test(
+          typeOf(node),
+        ),
+      )) ||
     nodes.find((node) =>
       /Article|Posting|VideoObject|AudioObject|PodcastEpisode|MusicRecording|MusicAlbum|Recipe|Book|Product/i.test(
         typeOf(node),
@@ -116,6 +122,13 @@ function structuredContent($: ReturnType<typeof load>) {
         : value;
     return keys.flatMap((key) => strings(resolved[key], keys, depth + 1));
   }
+  const postalAddress = content.address;
+  const address = isRecord(postalAddress)
+    ? ['addressRegion', 'addressLocality', 'streetAddress']
+        .flatMap((key) => strings(postalAddress[key], []))
+        .filter((part, index, parts) => parts.indexOf(part) === index)
+        .join('')
+    : strings(postalAddress, [])[0] || '';
   return {
     title: strings(content.headline || content.name, ['name'])[0] || '',
     description: strings(content.description, ['name'])[0] || '',
@@ -126,6 +139,7 @@ function structuredContent($: ReturnType<typeof load>) {
     source: strings(content.publisher || content.isPartOf, ['name'])[0] || '',
     tags: strings(content.keywords, ['name']),
     type: typeOf(content),
+    address,
   };
 }
 
@@ -143,8 +157,13 @@ export function parseMetadata(html: string, url: string): LinkPreview {
     const element = $(selector).first();
     return cleanText(element.attr('content') || element.text());
   }
-  const structured = structuredContent($);
   const platform = parsePlatformMetadata($, url);
+  const isPlace = platform.type === 'place';
+  const structured = structuredContent($, isPlace);
+  const placeName =
+    isPlace && platform.source === '高德地图'
+      ? cleanText(new URL(url).searchParams.get('name') || '')
+      : '';
   const hostname = new URL(url).hostname;
   const base = publicUrl($('base[href]').first().attr('href') || '', url) || url;
   const candidates = [
@@ -173,6 +192,7 @@ export function parseMetadata(html: string, url: string): LinkPreview {
     candidates.push(src);
   });
   const title =
+    placeName ||
     platform.title ||
     meta('og:title', 'twitter:title') ||
     structured.title ||
@@ -211,21 +231,40 @@ export function parseMetadata(html: string, url: string): LinkPreview {
     ).slice(0, 200),
     author: author.slice(0, 200),
     type: platform.type || inferType(url, [meta('og:type'), structured.type].join(' ')),
+    ...(isPlace
+      ? {
+          address: (
+            structured.address || field('[itemprop="streetAddress"], .shop-address, #address')
+          ).slice(0, 500),
+        }
+      : {}),
     tags,
   };
 }
 
-function shareMetadata(text: string) {
+function shareMetadata(text: string, source: string) {
   const withoutUrls = text.replace(/https?:\/\/[^\s<>"“”]+/gi, '');
-  const title = withoutUrls
-    .split(/\r?\n/)
-    .map((line) => cleanText(line.replace(/[#＃][^\s#＃,，。;；!?！？]+/gu, '')))
-    .find(
-      (line) => line.length > 3 && !/复制|打开|点击|分享自|快来|推荐你看|^推荐[：: ]?$/.test(line),
-    );
+  const xhsTitle =
+    source === '小红书'
+      ? withoutUrls.match(/【([^【】]+?)\s+-\s+[^【】|]+\|\s*小红书[^【】]*】/)?.[1]
+      : '';
+  const placeName = withoutUrls.match(/^[ \t]*(?:店名|商户|地点|名称)[：:][ \t]*([^\r\n]+)/m)?.[1];
+  const address = withoutUrls.match(/^[ \t]*地址[：:][ \t]*([^\r\n]+)/m)?.[1];
+  const title =
+    xhsTitle ||
+    placeName ||
+    withoutUrls
+      .split(/\r?\n/)
+      .map((line) => cleanText(line.replace(/[#＃][^\s#＃,，。;；!?！？]+/gu, '')))
+      .find(
+        (line) =>
+          line.length > 3 &&
+          !/复制|打开|点击|分享自|快来|推荐你看|^推荐[：: ]?$|^地址[：:]/.test(line),
+      );
   return {
     title: (title || '').replace(/^[【「《]|[】」》，。；、）)\]]+$/g, '').slice(0, 300),
     tags: normalizeTags(hashtagTags(withoutUrls)),
+    address: address?.trim().slice(0, 500),
   };
 }
 
@@ -234,7 +273,6 @@ export async function getLinkPreview(
   fetchHtml = fetchPublicHtml,
 ): Promise<LinkPreview> {
   const url = extractUrl(text);
-  const shared = shareMetadata(text);
   let preview: LinkPreview;
   let failure = '';
   try {
@@ -256,21 +294,16 @@ export async function getLinkPreview(
     if (readerUsed) preview.url = url;
   } catch (error) {
     failure = error instanceof Error ? error.message : '读取失败';
-    preview = {
-      url,
-      title: new URL(url).hostname,
-      description: '',
-      cover: '',
-      source: new URL(url).hostname,
-      author: '',
-      type: inferType(url),
-      tags: [],
-    };
-    const platform = parsePlatformMetadata(load(''), url);
-    preview.source = platform.source || preview.source;
-    preview.type = platform.type || preview.type;
+    preview = parseMetadata('', url);
   }
+  if (preview.type !== 'place' && platformContentType(url) === 'place') {
+    preview = parseMetadata('', url);
+    failure = '分享链接跳转到了其他页面，暂时无法读取地点详情';
+  }
+  const shared = shareMetadata(text, preview.source);
   if (preview.title === new URL(preview.url).hostname && shared.title) preview.title = shared.title;
+  if (preview.type === 'place' && !preview.address && shared.address)
+    preview.address = shared.address;
   preview.tags = normalizeTags([...preview.tags, ...shared.tags]);
   const missing = [
     preview.title === new URL(preview.url).hostname ? '标题' : '',

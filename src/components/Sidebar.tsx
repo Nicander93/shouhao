@@ -10,6 +10,7 @@ export interface SidebarNavItem {
 
 interface SidebarProps {
   open: boolean;
+  mobile: boolean;
   sidebarRef: RefObject<HTMLElement | null>;
   view: string;
   tag: string;
@@ -25,8 +26,20 @@ interface SidebarProps {
 
 export function useSidebarDialog() {
   const [open, setOpen] = useState(false);
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const sidebarRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const viewport = window.matchMedia('(max-width: 760px)');
+    const update = () => {
+      setMobile(viewport.matches);
+      if (!viewport.matches) setOpen(false);
+    };
+    viewport.addEventListener('change', update);
+    update();
+    return () => viewport.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -35,9 +48,6 @@ export function useSidebarDialog() {
     const sidebar = sidebarRef.current;
     const menu = menuRef.current;
     if (!sidebar) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     const controls = () =>
       [...sidebar.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)')].filter(
@@ -62,29 +72,21 @@ export function useSidebarDialog() {
       }
     }
 
-    const desktop = window.matchMedia('(min-width: 761px)');
-    const closeOnDesktop = () => {
-      if (desktop.matches) setOpen(false);
-    };
-
-    closeOnDesktop();
-    desktop.addEventListener('change', closeOnDesktop);
     document.addEventListener('keydown', handleKey);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
       cancelAnimationFrame(focusFrame);
-      desktop.removeEventListener('change', closeOnDesktop);
       document.removeEventListener('keydown', handleKey);
-      menu?.focus();
+      if (!document.querySelector('dialog[open]')) menu?.focus({ preventScroll: true });
     };
   }, [open]);
 
-  return { open, setOpen, sidebarRef, menuRef };
+  return { open, setOpen, mobile, sidebarRef, menuRef };
 }
 
 export function Sidebar({
   open,
+  mobile,
   sidebarRef,
   view,
   tag,
@@ -99,9 +101,14 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <>
-      {open && (
-        <button className="sidebar-scrim" aria-label="关闭菜单" tabIndex={-1} onClick={onClose} />
-      )}
+      <button
+        className="sidebar-scrim"
+        data-visible={open}
+        inert={!open}
+        aria-label="关闭菜单"
+        tabIndex={-1}
+        onClick={onClose}
+      />
       <aside
         id="collection-sidebar"
         ref={sidebarRef}
@@ -109,6 +116,7 @@ export function Sidebar({
         role={open ? 'dialog' : undefined}
         aria-modal={open ? true : undefined}
         aria-label="收藏菜单"
+        inert={mobile && !open}
       >
         <button className="icon-button sidebar__close" aria-label="收起菜单" onClick={onClose}>
           <X size={20} />
@@ -130,6 +138,7 @@ export function Sidebar({
             <button
               key={id}
               className={`nav-item ${view === id && !tag ? 'nav-item--active' : ''}`}
+              aria-current={view === id && !tag ? 'page' : undefined}
               onClick={() => onSelectView(id)}
             >
               <Icon size={19} strokeWidth={1.6} />
@@ -138,35 +147,31 @@ export function Sidebar({
             </button>
           ))}
         </nav>
-        <div className="sidebar__divider" />
-        <div className="sidebar__section-heading">
-          <span>我的标签</span>
-          <span>{tags.length}</span>
-        </div>
-        <div className="sidebar__tags">
-          {tags.length ? (
-            tags.map(([value, count]) => (
-              <button
-                className={`tag-nav ${tag === value ? 'tag-nav--active' : ''}`}
-                key={value}
-                onClick={() => onSelectTag(value)}
-              >
-                <span className="tag-nav__hash">#</span>
-                <span>{value}</span>
-                <small>{count}</small>
-              </button>
-            ))
-          ) : (
-            <p>
-              收藏时添加标签，
-              <br />
-              以后更容易找到。
-            </p>
-          )}
-        </div>
+        {tags.length > 0 && (
+          <>
+            <div className="sidebar__divider" />
+            <div className="sidebar__section-heading">
+              <span>我的标签</span>
+              <span>{tags.length}</span>
+            </div>
+            <div className="sidebar__tags">
+              {tags.map(([value, count]) => (
+                <button
+                  className={`tag-nav ${tag === value ? 'tag-nav--active' : ''}`}
+                  key={value}
+                  aria-pressed={tag === value}
+                  onClick={() => onSelectTag(value)}
+                >
+                  <span className="tag-nav__hash">#</span>
+                  <span>{value}</span>
+                  <small>{count}</small>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <div className="sidebar__mascot">
-          <img src="/mascot.png" alt="抱着收藏的小本子" />
-          <span>喜欢的，帮你收好。</span>
+          <img src="/mascot.png" alt="" width={64} height={64} />
         </div>
         <div className="sidebar__bottom">
           <a href="/api/export" className="text-button" download>
@@ -178,7 +183,6 @@ export function Sidebar({
               <LogOut size={16} />
             </button>
           )}
-          <span>一点一点，留下喜欢的。</span>
         </div>
       </aside>
     </>

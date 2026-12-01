@@ -20,7 +20,7 @@ export function useAppSession(onExpired: () => void) {
   useEffect(() => {
     void loadConfig();
 
-    // api 收到 401 时派发 session-expired。这里取消登录态，并让页面关掉正在编辑的内容。
+    // 失效后先恢复登录态，编辑器可以在页面内保留当前草稿。
     const handleSessionExpired = () => {
       setConfig((current) => (current ? { ...current, authenticated: false } : current));
       onExpiredRef.current();

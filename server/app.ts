@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { ItemRepository } from './database.ts';
-import { itemSchema, aiSchema } from './validation.ts';
+import { itemSchema, itemFlagsSchema, aiSchema } from './validation.ts';
 import { extractUrl, getLinkPreview } from './services/metadata.ts';
 import { suggestOrganization } from './services/ai.ts';
 import type { AiConfig } from './services/ai.ts';
@@ -166,6 +166,16 @@ export function createApp(repository: ItemRepository, config: ServerConfig) {
       return;
     }
     res.json(repository.save(input, id));
+  });
+
+  app.patch('/api/items/:id', (req, res) => {
+    const flags = itemFlagsSchema.parse(req.body);
+    const item = repository.updateFlags(req.params.id, flags);
+    if (!item) {
+      res.status(404).json({ error: '收藏不存在' });
+      return;
+    }
+    res.json(item);
   });
 
   app.delete('/api/items/:id', (req, res) => {

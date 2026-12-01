@@ -2,6 +2,7 @@ import type {
   AiSuggestion,
   AppConfig,
   CollectionItem,
+  ItemFlags,
   ItemInput,
   LinkPreview,
 } from '../../shared/types';
@@ -36,6 +37,8 @@ export const api = {
   list: () => request<CollectionItem[]>('/items'),
   save: (input: ItemInput, id?: string) =>
     request<CollectionItem>(id ? `/items/${id}` : '/items', json(id ? 'PUT' : 'POST', input)),
+  updateFlags: (id: string, flags: Partial<ItemFlags>) =>
+    request<CollectionItem>(`/items/${id}`, json('PATCH', flags)),
   remove: (id: string) => request<void>(`/items/${id}`, { method: 'DELETE' }),
 
   // 识别、整理、图片
@@ -43,6 +46,6 @@ export const api = {
     request<LinkPreview>('/preview', { ...json('POST', { text }), signal }),
   organize: (input: Pick<ItemInput, 'title' | 'content' | 'description'>, signal?: AbortSignal) =>
     request<AiSuggestion>('/ai/organize', { ...json('POST', input), signal }),
-  upload: (data: string, name: string) =>
-    request<{ url: string }>('/uploads', json('POST', { data, name })),
+  upload: (data: string, name: string, signal?: AbortSignal) =>
+    request<{ url: string }>('/uploads', { ...json('POST', { data, name }), signal }),
 };

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   CheckCheck,
@@ -12,47 +12,82 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import type { CollectionItem, ContentType } from '../shared/types';
+import type { CollectionItem, ContentType, ItemFlags } from '../shared/types';
 import { api } from './lib/api';
-import { filterItems, itemInput, typeLabels } from './lib/content';
+import { filterItems, statusLabels, typeLabels } from './lib/content';
 import { useCollection } from './hooks/useCollection';
 import { useAppSession } from './hooks/useAppSession';
 import { ContentIcon } from './components/Icon';
-import { ItemCard } from './components/ItemCard';
+import { CollectionGrid } from './components/CollectionGrid';
 import { ItemEditor } from './components/ItemEditor';
 import { ItemDetail } from './components/ItemDetail';
 import { Login } from './components/Login';
+import { Dialog } from './components/Dialog';
 import { Sidebar, useSidebarDialog } from './components/Sidebar';
+
+interface FeedbackNotice {
+  message: string;
+  action?: { label: string; run: () => void };
+}
 
 export function App() {
   const [editor, setEditor] = useState<{ item?: CollectionItem; type?: ContentType }>();
-  const [selectedId, setSelectedId] = useState('');
+  const [selection, setSelection] = useState<CollectionItem>();
   const { config, configError, loadConfig } = useAppSession(() => {
-    setEditor(undefined);
-    setSelectedId('');
+    setSelection(undefined);
   });
 
   // 筛选
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [view, setView] = useState('all');
   const [type, setType] = useState('');
   const [tag, setTag] = useState('');
   const [sort, setSort] = useState('newest');
 
-  const { open: sidebarOpen, setOpen: setSidebarOpen, sidebarRef, menuRef } = useSidebarDialog();
+  const {
+    open: sidebarOpen,
+    setOpen: setSidebarOpen,
+    mobile,
+    sidebarRef,
+    menuRef,
+  } = useSidebarDialog();
 
   // 操作反馈
-  const [busyIds, setBusyIds] = useState(new Set<string>());
-  const [toast, setToast] = useState('');
+  const [feedback, setFeedback] = useState<FeedbackNotice>();
 
   const collection = useCollection(Boolean(config?.authenticated));
-  const selected = collection.items.find((item) => item.id === selectedId);
+  const selected =
+    selection && (collection.items.find((item) => item.id === selection.id) ?? selection);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 3500);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  const notify = useCallback(
+    (message: string, action?: FeedbackNotice['action']) => setFeedback({ message, action }),
+    [],
+  );
+  const toggle = useCallback(
+    (item: CollectionItem, field: keyof ItemFlags) => {
+      collection.toggle(item, field, notify);
+      if (field === 'starred' && view === 'starred') {
+        notify('已取消星标', {
+          label: '撤销',
+          run: () => collection.toggle({ ...item, starred: false }, field, notify),
+        });
+      }
+      if (field === 'status' && (view === 'unread' || view === 'done')) {
+        const updated: CollectionItem = {
+          ...item,
+          status: item.status === 'done' ? 'unread' : 'done',
+        };
+        notify(`已${statusLabels(item).action}`, {
+          label: '撤销',
+          run: () => collection.toggle(updated, field, notify),
+        });
+      }
+    },
+    [collection.toggle, notify, view],
+  );
+  const hasPlaces = collection.items.some((item) => item.type === 'place');
+  const onlyPlaces = hasPlaces && collection.items.every((item) => item.type === 'place');
 
   // 当前列表
   const tags = useMemo(() => {
@@ -65,26 +100,26 @@ export function App() {
 
   const filtered = useMemo(() => {
     const result = filterItems(collection.items, {
-      query,
+      query: deferredQuery,
       type,
       tag,
       status: view === 'unread' || view === 'done' ? view : '',
       starred: view === 'starred',
     });
     return sort === 'oldest' ? result.reverse() : result;
-  }, [collection.items, query, type, tag, view, sort]);
+  }, [collection.items, deferredQuery, type, tag, view, sort]);
 
   const navItems = [
     { id: 'all', label: '全部收藏', icon: Inbox, count: collection.items.length },
     {
       id: 'unread',
-      label: '留着看',
+      label: onlyPlaces ? '想去' : hasPlaces ? '待看 / 想去' : '留着看',
       icon: Bookmark,
       count: collection.items.filter((item) => item.status === 'unread').length,
     },
     {
       id: 'done',
-      label: '看过了',
+      label: onlyPlaces ? '去过了' : hasPlaces ? '看过 / 去过' : '看过了',
       icon: CheckCheck,
       count: collection.items.filter((item) => item.status === 'done').length,
     },
@@ -96,32 +131,18 @@ export function App() {
     },
   ];
 
-  // 星标和已读只改这一条，不经过编辑器。
-  async function updateItem(item: CollectionItem, field: 'status' | 'starred') {
-    if (busyIds.has(item.id)) return;
-    setBusyIds((current) => new Set(current).add(item.id));
-    try {
-      await collection.save(
-        {
-          ...itemInput(item),
-          ...(field === 'status'
-            ? { status: item.status === 'done' ? 'unread' : 'done' }
-            : { starred: !item.starred }),
-        },
-        item.id,
-      );
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : '操作失败');
-    } finally {
-      setBusyIds((current) => {
-        const next = new Set(current);
-        next.delete(item.id);
-        return next;
-      });
-    }
+  function startAdd() {
+    setEditor({ type: type === 'place' || type === 'note' || type === 'image' ? type : undefined });
   }
 
-  if (configError)
+  function resetFilters() {
+    setQuery('');
+    setType('');
+    setTag('');
+    setView('all');
+  }
+
+  if (configError && !editor)
     return (
       <main className="service-error">
         <h1>暂时无法打开收好</h1>
@@ -139,14 +160,19 @@ export function App() {
       </main>
     );
 
-  if (!config.authenticated) return <Login onSuccess={() => void loadConfig()} />;
+  const needsLogin = !config.authenticated;
+  if (needsLogin && !editor) return <Login onSuccess={() => void loadConfig()} />;
 
   const heading = tag ? `#${tag}` : navItems.find((item) => item.id === view)?.label;
 
   return (
     <div className="workspace">
+      <a className="skip-link" href="#main-content">
+        跳到收藏列表
+      </a>
       <Sidebar
         open={sidebarOpen}
+        mobile={mobile}
         sidebarRef={sidebarRef}
         view={view}
         tag={tag}
@@ -155,7 +181,7 @@ export function App() {
         requiresPassword={config.requiresPassword}
         onClose={() => setSidebarOpen(false)}
         onAdd={() => {
-          setEditor({});
+          startAdd();
           setSidebarOpen(false);
         }}
         onSelectView={(id) => {
@@ -172,11 +198,11 @@ export function App() {
           void api
             .logout()
             .then(loadConfig)
-            .catch((error) => setToast(error.message))
+            .catch((error) => notify(error.message))
         }
       />
 
-      <main className="main" inert={sidebarOpen}>
+      <main className="main" id="main-content" tabIndex={-1} inert={sidebarOpen}>
         <header className="topbar">
           <div className="topbar__breadcrumb">
             <button
@@ -195,7 +221,7 @@ export function App() {
           </div>
           <div className="topbar__right">
             <span className="topbar__count">{collection.items.length} 件收藏</span>
-            <button className="button button--primary mobile-add" onClick={() => setEditor({})}>
+            <button className="button button--primary mobile-add" onClick={startAdd}>
               <Plus size={17} />
               收藏
             </button>
@@ -208,17 +234,7 @@ export function App() {
         <section className="collection">
           <div className="collection__heading">
             <div>
-              <p className="eyebrow">YOUR LITTLE COLLECTION</p>
               <h1>{heading}</h1>
-              <p className="collection__subtitle">
-                {view === 'unread'
-                  ? '有空的时候，再慢慢看。'
-                  : view === 'done'
-                    ? '读过、听过、看过，都在这里。'
-                    : view === 'starred'
-                      ? '那些想要再翻一遍的。'
-                      : '喜欢的内容，值得好好留下。'}
-              </p>
             </div>
             <button className="collection__quick-note" onClick={() => setEditor({ type: 'note' })}>
               <ContentIcon type="note" size={18} />
@@ -226,122 +242,126 @@ export function App() {
             </button>
           </div>
 
-          <div className="collection__toolbar">
-            <div className="search">
-              <Search size={19} />
-              <input
-                aria-label="搜索收藏"
-                placeholder="搜索标题、内容或标签…"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              {query && (
-                <button className="icon-button" onClick={() => setQuery('')} aria-label="清空搜索">
-                  <X size={15} />
-                </button>
+          {collection.items.length > 0 && (
+            <div className="collection__toolbar">
+              <div className="search">
+                <Search size={19} />
+                <input
+                  aria-label="搜索收藏"
+                  type="search"
+                  name="q"
+                  autoComplete="off"
+                  placeholder="搜索标题、内容或标签…"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                {query && (
+                  <button
+                    className="icon-button"
+                    onClick={() => setQuery('')}
+                    aria-label="清空搜索"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+              {collection.items.length > 1 && (
+                <div className="sort-select">
+                  <SlidersHorizontal size={16} />
+                  <select
+                    aria-label="排序"
+                    value={sort}
+                    onChange={(event) => setSort(event.target.value)}
+                  >
+                    <option value="newest">最近收藏</option>
+                    <option value="oldest">最早收藏</option>
+                  </select>
+                  <ChevronDown size={14} />
+                </div>
               )}
             </div>
-            <div className="sort-select">
-              <SlidersHorizontal size={16} />
-              <select
-                aria-label="排序"
-                value={sort}
-                onChange={(event) => setSort(event.target.value)}
-              >
-                <option value="newest">最近收藏</option>
-                <option value="oldest">最早收藏</option>
-              </select>
-              <ChevronDown size={14} />
-            </div>
-          </div>
+          )}
 
-          <div className="collection__filters">
-            <div className="type-filters" role="group" aria-label="内容类型">
-              <button className={!type ? 'is-active' : ''} onClick={() => setType('')}>
-                全部
-              </button>
-              {(['article', 'video', 'audio', 'webpage', 'note', 'image'] as const).map((value) => (
+          {collection.items.length > 0 && (
+            <div className="collection__filters">
+              <div className="type-filters" role="group" aria-label="内容类型">
                 <button
-                  key={value}
-                  className={type === value ? 'is-active' : ''}
-                  onClick={() => setType(value)}
+                  className={!type ? 'is-active' : ''}
+                  aria-pressed={!type}
+                  onClick={() => setType('')}
                 >
-                  <ContentIcon type={value} />
-                  {typeLabels[value]}
+                  全部
                 </button>
-              ))}
+                {(['article', 'video', 'audio', 'webpage', 'note', 'image', 'place'] as const).map(
+                  (value) => (
+                    <button
+                      key={value}
+                      className={type === value ? 'is-active' : ''}
+                      aria-pressed={type === value}
+                      onClick={() => setType(type === value ? '' : value)}
+                    >
+                      <ContentIcon type={value} />
+                      {typeLabels[value]}
+                    </button>
+                  ),
+                )}
+              </div>
+              <span className="result-count" aria-live="polite">
+                {filtered.length} 件
+              </span>
             </div>
-            <span className="result-count">{filtered.length} 件</span>
-          </div>
+          )}
 
           {tag && (
-            <button className="selected-tag" onClick={() => setTag('')}>
+            <button
+              className="selected-tag"
+              aria-label={`清除标签 ${tag}`}
+              onClick={() => setTag('')}
+            >
               #{tag}
               <X size={13} />
             </button>
           )}
 
           {collection.loading ? (
-            <div className="empty-state">
+            <div className="empty-state state-enter" role="status">
               <LoaderCircle className="spin" size={25} />
               <p>正在打开收藏…</p>
             </div>
           ) : collection.error ? (
-            <div className="empty-state">
+            <div className="empty-state state-enter">
               <p className="error">{collection.error}</p>
               <button className="button button--secondary" onClick={() => void collection.reload()}>
                 重试
               </button>
             </div>
           ) : filtered.length ? (
-            <div className="card-grid">
-              {filtered.map((item) => (
-                <ItemCard
-                  key={item.id}
-                  item={item}
-                  onOpen={() => setSelectedId(item.id)}
-                  onStatus={() => void updateItem(item, 'status')}
-                  onStar={() => void updateItem(item, 'starred')}
-                  busy={busyIds.has(item.id)}
-                />
-              ))}
-            </div>
+            <CollectionGrid
+              items={filtered}
+              filterKey={JSON.stringify([deferredQuery, type, tag, view, sort])}
+              onOpen={setSelection}
+              onToggle={toggle}
+            />
           ) : (
-            <div className="empty-state">
+            <div className="empty-state state-enter">
               <img className="empty-state__mascot" src="/mascot.png" alt="等待第一件收藏的小本子" />
               <h2>{collection.items.length ? '还没有符合条件的收藏' : '第一件收藏，从喜欢开始'}</h2>
               <p>
                 {collection.items.length
                   ? '换个关键词，或试试其他筛选条件。'
-                  : '一篇文章、一段视频，或刚刚闪过的想法。'}
+                  : '粘贴分享链接，或者记下一个想法、一个想去的地方。'}
               </p>
               {collection.items.length ? (
-                <button
-                  className="button button--secondary"
-                  onClick={() => {
-                    setQuery('');
-                    setType('');
-                    setTag('');
-                    setView('all');
-                  }}
-                >
+                <button className="button button--secondary" onClick={resetFilters}>
                   清除筛选
                 </button>
               ) : (
-                <button className="button button--primary" onClick={() => setEditor({})}>
+                <button className="button button--primary" onClick={startAdd}>
                   <Plus size={17} />
                   添加第一件收藏
                 </button>
               )}
             </div>
-          )}
-
-          {filtered.length > 0 && (
-            <footer className="collection__footer">
-              <span className="hand-dash" />
-              <span>慢慢收集，慢慢看。</span>
-              <span className="hand-dash" />
-            </footer>
           )}
         </section>
       </main>
@@ -354,7 +374,7 @@ export function App() {
           onClose={() => setEditor(undefined)}
           onSave={async (input, id) => {
             const item = await collection.save(input, id);
-            setToast(id ? '修改已保存' : '已收藏');
+            notify(id ? '修改已保存' : '已收藏', { label: '查看', run: () => setSelection(item) });
             return item;
           }}
         />
@@ -363,29 +383,89 @@ export function App() {
       {selected && !editor && (
         <ItemDetail
           item={selected}
-          onClose={() => setSelectedId('')}
+          onClose={() => setSelection(undefined)}
           onEdit={() => {
             setEditor({ item: selected });
-            setSelectedId('');
+            setSelection(undefined);
           }}
-          onSave={collection.save}
-          onRemove={collection.remove}
+          onToggle={collection.toggle}
+          onRemove={async (id) => {
+            await collection.remove(id);
+            notify('收藏已删除');
+          }}
         />
       )}
 
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
+      {needsLogin && editor && (
+        <Dialog title="重新登录" dismissible={false} onClose={() => {}}>
+          <Login reauthenticate onSuccess={() => void loadConfig()} />
+          {configError && (
+            <div className="login--reauth">
+              <p className="error" role="alert">
+                {configError}
+              </p>
+              <button
+                type="button"
+                className="button button--secondary"
+                onClick={() => void loadConfig()}
+              >
+                重新连接
+              </button>
+            </div>
+          )}
+        </Dialog>
       )}
 
-      <KeyboardShortcut onAdd={() => setEditor({})} />
+      <Feedback notice={feedback} />
+
+      <KeyboardShortcut enabled={!editor && !selection && !sidebarOpen} onAdd={startAdd} />
     </div>
   );
 }
 
-function KeyboardShortcut({ onAdd }: { onAdd: () => void }) {
+function Feedback({ notice }: { notice?: FeedbackNotice }) {
+  const [dismissed, setDismissed] = useState<typeof notice>();
+  const [paused, setPaused] = useState(false);
+  const visible = Boolean(notice && notice !== dismissed);
   useEffect(() => {
+    if (!visible || paused) return;
+    const timer = setTimeout(() => setDismissed(notice), notice?.action ? 8000 : 4000);
+    return () => clearTimeout(timer);
+  }, [notice, visible, paused]);
+  return (
+    <div
+      className="toast"
+      data-visible={visible}
+      inert={!visible}
+      aria-hidden={!visible}
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false);
+      }}
+    >
+      <span role={visible ? 'status' : undefined}>{notice?.message}</span>
+      {notice?.action && (
+        <button
+          type="button"
+          className="toast__action"
+          onClick={() => {
+            notice.action?.run();
+            setDismissed(notice);
+            setPaused(false);
+          }}
+        >
+          {notice.action.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function KeyboardShortcut({ enabled, onAdd }: { enabled: boolean; onAdd: () => void }) {
+  useEffect(() => {
+    if (!enabled) return;
     function handler(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
       if (
@@ -393,6 +473,9 @@ function KeyboardShortcut({ onAdd }: { onAdd: () => void }) {
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        !event.repeat &&
         !target.closest('input, textarea, select, [contenteditable], dialog')
       ) {
         event.preventDefault();
@@ -401,7 +484,7 @@ function KeyboardShortcut({ onAdd }: { onAdd: () => void }) {
     }
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [onAdd]);
+  }, [enabled, onAdd]);
 
   return null;
 }

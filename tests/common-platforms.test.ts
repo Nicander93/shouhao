@@ -308,6 +308,56 @@ test('不可用的小红书、脚本验证页和登录跳转保留原链接，�
   assert.match(weibo.warning || '', /登录或访问验证/);
 });
 
+test('大众点评商户与高德地点可识别，访问受限时保留分享链接和地址', async () => {
+  const dianping = 'https://m.dianping.com/shopshare/k9ABC';
+  const restaurant = parseMetadata(
+    '<script type="application/ld+json">{"@type":"Restaurant","name":"河畔面馆","address":{"@type":"PostalAddress","addressLocality":"杭州市","streetAddress":"河坊街1号"}}</script>',
+    dianping,
+  );
+  assert.equal(restaurant.type, 'place');
+  assert.equal(restaurant.source, '大众点评');
+  assert.equal(restaurant.title, '河畔面馆');
+  assert.equal(restaurant.address, '杭州市河坊街1号');
+
+  const marker = 'https://uri.amap.com/marker?position=116.473195,39.993253&name=首开广场';
+  const amap = await getLinkPreview(marker, async () => {
+    throw new Error('网页返回 403');
+  });
+  assert.equal(amap.type, 'place');
+  assert.equal(amap.source, '高德地图');
+  assert.equal(amap.title, '首开广场');
+  assert.equal(amap.url, new URL(marker).href);
+  const redirected = await getLinkPreview(marker, async () => ({
+    url: 'https://m.amap.com/',
+    html: '<title>高德地图</title>',
+  }));
+  assert.equal(redirected.type, 'place');
+  assert.equal(redirected.title, amap.title);
+  assert.equal(redirected.url, amap.url);
+  assert.equal(inferType('https://uri.amap.com/navigation?to=116,39'), 'webpage');
+
+  const blocked = await getLinkPreview('店名：面馆\n地址：河坊街1号\n' + dianping, async () => ({
+    url: 'https://m.dianping.com/login',
+    html: '<title>登录</title>',
+  }));
+  assert.equal(blocked.url, dianping);
+  assert.equal(blocked.title, '面馆');
+  assert.equal(blocked.address, '河坊街1号');
+});
+
+test('小红书短链读不到笔记时保留短链，从分享文字提取笔记标题和话题', async () => {
+  const url = 'https://xhslink.com/m/abc123';
+  const preview = await getLinkPreview(
+    '【周末去哪里 - 小张 | 小红书 - 你的生活指南】 😆\n' + url + '\n#周末旅行',
+    async () => ({ url: 'https://www.xiaohongshu.com/404', html: '<title>笔记不见了</title>' }),
+  );
+  assert.equal(preview.url, url);
+  assert.equal(preview.type, 'article');
+  assert.equal(preview.title, '周末去哪里');
+  assert.equal(preview.source, '小红书');
+  assert.deepEqual(preview.tags, ['周末旅行']);
+});
+
 test('动态数据损坏或缺失时不抛异常，错误变量名不会被识别成平台数据', () => {
   for (const url of [
     'https://www.douyin.com/video/123',

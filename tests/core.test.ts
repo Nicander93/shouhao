@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createRepository } from '../server/database.ts';
 import { emptyItem, filterItems } from '../src/lib/content.ts';
 import { extractUrl, inferType, parseMetadata } from '../server/services/metadata.ts';
@@ -40,6 +41,43 @@ test('收藏在数据库重新打开后保留，修改保持原始创建时间',
     assert.equal(repo.list().length, 0);
   } finally {
     repo.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('升级旧收藏数据库后可保存和搜索无链接的地点', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shouhao-place-'));
+  const path = join(dir, 'test.sqlite');
+  try {
+    const original = createRepository(path);
+    const note = original.save({ ...emptyItem('note'), title: '旧收藏', content: '保留这条笔记' });
+    original.close();
+    const legacy = new DatabaseSync(path);
+    legacy.exec('ALTER TABLE items DROP COLUMN address');
+    legacy.close();
+
+    const repository = createRepository(path);
+    try {
+      assert.equal(repository.get(note.id)?.content, '保留这条笔记');
+      assert.equal(repository.get(note.id)?.address, '');
+      const place = repository.save(
+        itemSchema.parse({ title: '早餐店', type: 'place', address: '  河坊街1号  ' }),
+      );
+      assert.equal(repository.get(place.id)?.address, '河坊街1号');
+      assert.deepEqual(
+        filterItems(repository.list(), {
+          query: '河坊街',
+          type: 'place',
+          status: '',
+          tag: '',
+          starred: false,
+        }),
+        [place],
+      );
+    } finally {
+      repository.close();
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -19,6 +19,7 @@ export const itemSchema = z
     url: publicUrl.default(''),
     content: z.string().max(100_000).default(''),
     description: z.string().max(5000).default(''),
+    address: z.string().trim().max(500).default(''),
     cover: z
       .string()
       .max(2048)
@@ -41,7 +42,7 @@ export const itemSchema = z
     starred: z.boolean().default(false),
   })
   .superRefine((item, ctx) => {
-    if (!['note', 'image'].includes(item.type) && !item.url)
+    if (!['note', 'image', 'place'].includes(item.type) && !item.url)
       ctx.addIssue({ code: 'custom', path: ['url'], message: '请填写原文链接' });
     if (item.type === 'image' && !item.cover)
       ctx.addIssue({ code: 'custom', path: ['cover'], message: '请选择图片' });
@@ -49,6 +50,15 @@ export const itemSchema = z
       ctx.addIssue({ code: 'custom', path: ['content'], message: '请填写速记内容' });
   });
 export const previewSchema = z.object({ url: publicUrl.refine(Boolean, '请填写链接') });
+export const itemFlagsSchema = z
+  .object({
+    status: z.enum(['unread', 'done']).optional(),
+    starred: z.boolean().optional(),
+  })
+  .refine(
+    (flags) => flags.status !== undefined || flags.starred !== undefined,
+    '请选择要更新的状态',
+  );
 export const aiSchema = z.object({
   title: z.string().max(300),
   content: z.string().max(100_000),

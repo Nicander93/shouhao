@@ -4,7 +4,7 @@ export interface PlatformRule {
   id: string;
   name: string;
   domains: string[];
-  paths: Partial<Record<'article' | 'video' | 'audio', RegExp>>;
+  paths: Partial<Record<'article' | 'video' | 'audio' | 'place', RegExp>>;
   author?: string;
   tags?: string;
   title?: string;
@@ -36,6 +36,22 @@ export const platformRules: PlatformRule[] = [
     name: '小红书',
     domains: ['xiaohongshu.com', 'xhslink.com'],
     paths: { article: /^\/(explore\/|discovery\/item\/|a\/|o\/)/ },
+  },
+  {
+    id: 'dianping',
+    name: '大众点评',
+    domains: ['dianping.com', 'dpurl.cn'],
+    paths: { place: /^\/(?:shop|shopshare)\/[\w-]+(?:[/?#]|$)/ },
+    title: '.shop-name',
+  },
+  {
+    id: 'amap',
+    name: '高德地图',
+    domains: ['amap.com'],
+    paths: {
+      place:
+        /^\/(?:place\/[\w-]+|detail\/index|(?:ssr\/(?:embed|share)\/)?(?:marker|poi|place))(?=[/?#]|$)/,
+    },
   },
   {
     id: 'douyin',
@@ -320,7 +336,10 @@ export function platformContentType(url: string): ContentType | undefined {
     return 'video';
   if (['v.douyin.com', 'v.kuaishou.com'].includes(parsed.hostname) && parsed.pathname !== '/')
     return 'video';
+  if (parsed.hostname === 'xhslink.com' && parsed.pathname !== '/') return 'article';
   const rule = findPlatform(url);
   const path = parsed.pathname + parsed.search + parsed.hash;
-  return (['video', 'audio', 'article'] as const).find((type) => rule?.paths[type]?.test(path));
+  return (['video', 'audio', 'article', 'place'] as const).find((type) =>
+    rule?.paths[type]?.test(path),
+  );
 }

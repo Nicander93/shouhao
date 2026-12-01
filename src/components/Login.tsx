@@ -1,20 +1,31 @@
 import { Bookmark, LockKeyhole } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
-export function Login({ onSuccess }: { onSuccess: () => void }) {
+export function Login({
+  onSuccess,
+  reauthenticate = false,
+}: {
+  onSuccess: () => void;
+  reauthenticate?: boolean;
+}) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const Container = reauthenticate ? 'div' : 'main';
   return (
-    <main className="login">
-      <div className="login__brand">
-        <Bookmark size={26} />
-        <h1>收好</h1>
-      </div>
-      <p>打开你的收藏</p>
+    <Container className={reauthenticate ? 'login login--reauth' : 'login'}>
+      {!reauthenticate && (
+        <div className="login__brand">
+          <Bookmark size={26} />
+          <h1>收好</h1>
+        </div>
+      )}
+      <p>{reauthenticate ? '已填写的内容还在。输入密码后可以继续保存。' : '打开你的收藏'}</p>
       <form
+        aria-busy={busy}
         onSubmit={async (event) => {
           event.preventDefault();
+          if (busy) return;
           setBusy(true);
           setError('');
           try {
@@ -33,12 +44,13 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         </label>
         <input
           id="password"
+          name="password"
           type="password"
           autoComplete="current-password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           required
-          autoFocus
+          readOnly={busy}
         />
         {error && (
           <p className="error" role="alert">
@@ -46,9 +58,9 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           </p>
         )}
         <button className="button button--primary" disabled={busy}>
-          {busy ? '正在打开…' : '打开收好'}
+          {busy ? '正在打开…' : reauthenticate ? '继续编辑' : '打开收好'}
         </button>
       </form>
-    </main>
+    </Container>
   );
 }

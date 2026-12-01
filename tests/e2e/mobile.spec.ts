@@ -105,6 +105,55 @@ for (const viewport of [
   });
 }
 
+test('手机地点收藏：窄屏只纵向滚动，地点可筛选和编辑', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 460 });
+  await page.route('https://example.com/**', (route) => route.abort());
+  await page.route('**/api/preview', (route) =>
+    route.fulfill({
+      json: {
+        url: 'https://m.dianping.com/shopshare/abc',
+        title: '周末想去的面馆',
+        description: '约朋友一起去。',
+        address: '河坊街1号',
+        type: 'place',
+        source: '大众点评',
+        author: '',
+        cover: 'https://example.com/' + 'cover'.repeat(60),
+        tags: ['long'.repeat(7)],
+      },
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: '收藏', exact: true }).tap();
+  const editor = page.getByRole('dialog', { name: '添加收藏' });
+  await editor.getByLabel('链接或分享文字').fill('https://m.dianping.com/shopshare/abc');
+  await editor.getByRole('button', { name: '识别', exact: true }).tap();
+  await expect(editor.getByRole('tab', { name: '地点' })).toHaveAttribute('aria-selected', 'true');
+  await expect(editor.getByLabel('地址（可选）')).toHaveValue('河坊街1号');
+  await editor.getByText('来源与封面', { exact: true }).tap();
+  await expectNoOverflow(page);
+  await expect(editor).toHaveCSS('touch-action', 'pan-y pinch-zoom');
+  await editor.getByRole('button', { name: '收藏', exact: true }).tap();
+  await page.getByRole('group', { name: '内容类型' }).getByRole('button', { name: '地点' }).tap();
+  await page.getByRole('button', { name: '查看 周末想去的面馆' }).tap();
+  const detail = page.getByRole('dialog', { name: '收藏详情' });
+  await expect(detail.getByText('河坊街1号')).toBeVisible();
+  await expect(detail.getByRole('link', { name: '打开地点链接' })).toHaveAttribute(
+    'href',
+    'https://m.dianping.com/shopshare/abc',
+  );
+  await detail.getByRole('button', { name: '编辑' }).tap();
+  await page.getByLabel('地点链接（可选）').fill('');
+  await page.getByLabel('地址（可选）').fill('河坊街2号');
+  await page.getByLabel('已经去过').check();
+  await page.getByRole('button', { name: '保存修改' }).tap();
+  await page.reload();
+  await page.getByRole('button', { name: '查看 周末想去的面馆' }).tap();
+  await expect(detail.getByText('河坊街2号')).toBeVisible();
+  await expect(detail.getByRole('link', { name: '打开地点链接' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '标为想去' })).toBeVisible();
+});
+
 test('手机菜单：关闭、焦点、滚动恢复与桌面切换', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

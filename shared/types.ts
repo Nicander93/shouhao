@@ -1,4 +1,12 @@
-export const contentTypes = ['webpage', 'article', 'video', 'audio', 'note', 'image'] as const;
+export const contentTypes = [
+  'webpage',
+  'article',
+  'video',
+  'audio',
+  'note',
+  'image',
+  'place',
+] as const;
 export type ContentType = (typeof contentTypes)[number];
 export type ItemStatus = 'unread' | 'done';
 export interface CollectionItem {
@@ -8,6 +16,7 @@ export interface CollectionItem {
   url: string;
   content: string;
   description: string;
+  address: string;
   cover: string;
   source: string;
   author: string;
@@ -18,9 +27,11 @@ export interface CollectionItem {
   updatedAt: string;
 }
 export type ItemInput = Omit<CollectionItem, 'id' | 'createdAt' | 'updatedAt'>;
+export type ItemFlags = Pick<CollectionItem, 'status' | 'starred'>;
 export interface LinkPreview {
   title: string;
   description: string;
+  address?: string;
   cover: string;
   source: string;
   author: string;

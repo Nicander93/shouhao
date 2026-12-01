@@ -65,6 +65,7 @@ test('链接：手动补全、类型筛选、重复提示与原文链接', async
   await page.getByRole('button', { name: '添加第一件收藏' }).click();
   await page.getByLabel('链接或分享文字').fill('推荐 https://example.com/video?utm_source=share');
   await page.getByLabel('标题', { exact: true }).fill('一个视频');
+  await page.getByText('更多选项', { exact: true }).click();
   await page.getByRole('dialog').getByLabel('内容类型').selectOption('video');
   await page.getByRole('button', { name: '收藏', exact: true }).click();
   await expect(page.getByRole('link', { name: '打开原文 一个视频' })).toHaveAttribute(
@@ -120,6 +121,7 @@ test('粘贴自动识别标题、标签、作者和封面，保存并刷新后�
   await page.getByRole('button', { name: '添加第一件收藏' }).click();
   await pasteLink(page, '分享文字 https://example.com/short #学习');
   await expect(page.getByLabel('标题', { exact: true })).toHaveValue('自动识别的文章');
+  await page.getByText('更多选项', { exact: true }).click();
   await expect(page.getByLabel('作者（可选）')).toHaveValue('作者小明');
   await expect(page.getByRole('button', { name: '移除标签 学习' })).toBeVisible();
   await expect(page.getByRole('button', { name: '移除标签 工具' })).toBeVisible();
@@ -213,6 +215,7 @@ test('新链接缺少封面和作者时清除旧链接的自动字段，显示�
   await page.goto('/');
   await page.getByRole('button', { name: '添加第一件收藏' }).click();
   await pasteLink(page, 'https://example.com/full');
+  await page.getByText('更多选项', { exact: true }).click();
   await expect(page.getByAltText('封面预览')).toBeVisible();
   await pasteLink(page, 'https://example.com/partial');
   await expect(page.getByRole('status')).toContainText('未读取到封面');

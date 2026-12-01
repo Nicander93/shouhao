@@ -6,6 +6,7 @@ export const typeLabels: Record<ContentType, string> = {
   audio: '音频',
   note: '速记',
   image: '图片',
+  place: '地点',
 };
 export function emptyItem(type: ContentType = 'webpage'): ItemInput {
   return {
@@ -14,6 +15,7 @@ export function emptyItem(type: ContentType = 'webpage'): ItemInput {
     url: '',
     content: '',
     description: '',
+    address: '',
     cover: '',
     source: '',
     author: '',
@@ -31,6 +33,14 @@ export function formatDate(value: string) {
     new Date(value),
   );
 }
+
+export function statusLabels(item: Pick<CollectionItem, 'type' | 'status'>) {
+  const done = item.status === 'done';
+  if (item.type === 'place') {
+    return { current: done ? '去过了' : '想去', action: done ? '标为想去' : '标为去过' };
+  }
+  return { current: done ? '看过了' : '留着看', action: done ? '标为待看' : '标为看过' };
+}
 export function filterItems(
   items: CollectionItem[],
   filter: { query: string; type: string; status: string; tag: string; starred: boolean },
@@ -43,7 +53,15 @@ export function filterItems(
     if (filter.starred && !item.starred) return false;
     return (
       !query ||
-      [item.title, item.content, item.description, item.source, item.author, ...item.tags]
+      [
+        item.title,
+        item.content,
+        item.description,
+        item.address,
+        item.source,
+        item.author,
+        ...item.tags,
+      ]
         .join('\n')
         .toLocaleLowerCase()
         .includes(query)

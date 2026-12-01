@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import type { CollectionItem, ItemInput } from '../shared/types.ts';
+import type { CollectionItem, ItemFlags, ItemInput } from '../shared/types.ts';
 
 export function createRepository(path: string) {
   const db = new DatabaseSync(path);
@@ -9,10 +9,28 @@ export function createRepository(path: string) {
       id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL, url TEXT NOT NULL,
       content TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL,
       source TEXT NOT NULL, author TEXT NOT NULL, tags TEXT NOT NULL,
-      status TEXT NOT NULL, starred INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      status TEXT NOT NULL, starred INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      address TEXT NOT NULL DEFAULT ''
     );
     CREATE UNIQUE INDEX IF NOT EXISTS unique_item_url ON items(url) WHERE url <> '';
     CREATE INDEX IF NOT EXISTS items_created_at ON items(created_at DESC);`);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (
+      !db
+        .prepare('PRAGMA table_info(items)')
+        .all()
+        .some((column) => column.name === 'address')
+    ) {
+      db.exec("ALTER TABLE items ADD COLUMN address TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    db.close();
+    throw error;
+  }
+
   function map(row: Record<string, unknown>): CollectionItem {
     return {
       id: String(row.id),
@@ -21,6 +39,7 @@ export function createRepository(path: string) {
       url: String(row.url),
       content: String(row.content),
       description: String(row.description),
+      address: String(row.address),
       cover: String(row.cover),
       source: String(row.source),
       author: String(row.author),
@@ -59,11 +78,14 @@ export function createRepository(path: string) {
       updatedAt: now,
     };
     db.prepare(
-      `INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO items (
+        id, title, type, url, content, description, cover, source, author, tags,
+        status, starred, created_at, updated_at, address
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, type=excluded.type, url=excluded.url,
       content=excluded.content, description=excluded.description, cover=excluded.cover,
       source=excluded.source, author=excluded.author, tags=excluded.tags, status=excluded.status,
-      starred=excluded.starred, updated_at=excluded.updated_at`,
+      starred=excluded.starred, updated_at=excluded.updated_at, address=excluded.address`,
     ).run(
       item.id,
       item.title,
@@ -79,6 +101,7 @@ export function createRepository(path: string) {
       Number(item.starred),
       item.createdAt,
       now,
+      item.address,
     );
     return item;
   }
@@ -87,7 +110,23 @@ export function createRepository(path: string) {
     return db.prepare('DELETE FROM items WHERE id = ?').run(id).changes > 0;
   }
 
-  return { list, get, findUrl, save, remove, close: () => db.close() };
+  function updateFlags(id: string, flags: Partial<ItemFlags>) {
+    const row = db
+      .prepare(
+        `UPDATE items
+       SET status = COALESCE(?, status), starred = COALESCE(?, starred), updated_at = ?
+       WHERE id = ? RETURNING *`,
+      )
+      .get(
+        flags.status ?? null,
+        flags.starred === undefined ? null : Number(flags.starred),
+        new Date().toISOString(),
+        id,
+      );
+    return row ? map(row) : undefined;
+  }
+
+  return { list, get, findUrl, save, remove, updateFlags, close: () => db.close() };
 }
 
 export type ItemRepository = ReturnType<typeof createRepository>;
